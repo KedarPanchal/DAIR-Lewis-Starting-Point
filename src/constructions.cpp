@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include <CGAL/Kernel/global_functions_2.h>
+#include <CGAL/utils.h>
 #include <boost/container/small_vector.hpp>
 
 // Code to build the edges of a stadium polygon
@@ -45,10 +46,68 @@ boost::container::small_vector<Curve, 4> build_circular_stadium(
     return {Curve(circle)};
 }
 
-EPoint circle_center(const EPoint& source, const ESegment& source_segment, const escalar& radius) {
-    EVector direction = source_segment.to_vector().perpendicular(CGAL::COUNTERCLOCKWISE);
-    direction = direction / CGAL::sqrt(direction.squared_length()) * radius;
-    return source + direction;
+void assign_normals(const EPoint& point, const EPolygon& polygon, std::optional<EVector>& n1, std::optional<EVector>& n2) {
+    for (const auto& edge : polygon.edges()) {
+        if (!edge.has_on(point)) {
+            continue;
+        }
+        if (!n1.has_value()) {
+            n1 = edge.to_vector().perpendicular(CGAL::COUNTERCLOCKWISE);
+            n1 = *n1 / CGAL::sqrt(n1->squared_length());
+        } else if (!n2.has_value()) {
+            n2 = edge.to_vector().perpendicular(CGAL::COUNTERCLOCKWISE);
+            n2 = *n2 / CGAL::sqrt(n2->squared_length());
+        } else {
+            std::cerr << "Point is contained in more than 2 edges of wall space, cannot compute circle center" << '\n';
+            throw std::runtime_error("Point is contained in more than 2 edges of wall space, cannot compute circle center");
+        }
+    }
+}
+
+std::optional<EVector> is_reflex_point(const EPoint& point, const EVector& n1, const EVector& n2, const ESegment& point_segment) {
+    const EVector& segment_vector = point_segment.to_vector();
+    
+    // The normal to the point has a dot product of 0 with the segment
+    bool n1_normal_to_point = CGAL::abs(CGAL::scalar_product(n1, segment_vector)) < CGAL::abs(CGAL::scalar_product(n2, segment_vector));
+    const EVector& point_normal = n1_normal_to_point ? n1 : n2;
+    const EVector& other_normal = n1_normal_to_point ? n2 : n1;
+    
+    // If at a source, the segment is leaving the vertex
+    bool at_source = CGAL::squared_distance(point, point_segment.source()) < CGAL::squared_distance(point, point_segment.target());
+    const EVector& incoming = at_source ? other_normal : point_normal;
+    const EVector& outgoing = at_source ? point_normal : other_normal;
+    
+    // If concave, the outgoing vector is a right turn from the incoming vector
+    if (CGAL::orientation(incoming, outgoing) == CGAL::RIGHT_TURN) {
+        return point_normal;
+    }
+    return std::nullopt;
+}
+
+EPoint circle_center(const EPoint& point, const EHoledPolygon& wall_space, const escalar& radius, const ESegment& point_segment) {
+    std::optional<EVector> n1 = std::nullopt;
+    std::optional<EVector> n2 = std::nullopt;
+    assign_normals(point, wall_space.outer_boundary(), n1, n2);
+
+    for (const auto& hole : wall_space.holes()) {
+        assign_normals(point, hole, n1, n2);
+    }
+
+    if (!n1.has_value()) {
+        std::cerr << "Point is not found in any edges of wall space, cannot compute circle center" << '\n';
+        throw std::runtime_error("Point is contained in less than 2 edges of wall space, cannot compute circle center");
+    }
+    if (!n2.has_value()) {
+        n2 = n1;
+    }
+    // Reflex points just go in by normal
+    auto maybe_reflex = is_reflex_point(point, *n1, *n2, point_segment);
+    if (maybe_reflex.has_value()) {
+        n1 = *maybe_reflex;
+        n2 = *maybe_reflex;
+    }
+    EPoint center = point + radius * (*n1 + *n2) / (1 + CGAL::scalar_product(*n1, *n2));
+    return center;
 }
 
 CurvedPolygon build_stadium(
@@ -67,8 +126,8 @@ CurvedPolygon build_stadium(
     EPoint e_source = convert_point<EPoint>(source);
     EPoint e_target = convert_point<EPoint>(target);
     escalar e_radius = convert<escalar>(radius);
-    EPoint source_center = circle_center(e_source, source_segment, e_radius);
-    EPoint target_center = circle_center(e_target, target_segment, e_radius);
+    EPoint source_center = circle_center(e_source, wall_space, e_radius, source_segment);
+    EPoint target_center = circle_center(e_target, wall_space, e_radius, target_segment);
 
     boost::container::small_vector<Curve, 4> curves;
     if (source_center == target_center) {

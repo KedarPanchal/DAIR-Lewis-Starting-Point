@@ -111,7 +111,6 @@ To convert_polygon_with_holes(const From& p) {
     std::vector<typename To::Polygon_2> holes;
     for (const auto& hole : p.holes()) {
         typename To::Polygon_2 hole_poly = convert_polygon<typename To::Polygon_2>(hole);
-        hole_poly.reverse_orientation();
         holes.push_back(hole_poly);
     }
     To result(boundary, holes.begin(), holes.end());

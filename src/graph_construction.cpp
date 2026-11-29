@@ -1,7 +1,6 @@
 #include "graph_construction.hpp"
 
 #include <iostream>
-#include <iterator>
 #include <optional>
 #include <tuple>
 #include <vector>
