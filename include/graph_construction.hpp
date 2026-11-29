@@ -19,10 +19,11 @@
 class Node {
     size_t id;
     Segment seg;
+    const Polygon* parent;
 
 public:
     Node() = default;
-    Node(size_t id, const Segment& segment) : id{id}, seg{segment} {}
+    Node(size_t id, const Segment& segment, const Polygon* parent) : id{id}, seg{segment}, parent{parent} {}
 
     size_t ID() const noexcept { return id; }
     const Segment& segment() const noexcept { return seg; }
@@ -36,6 +37,7 @@ public:
     }
 
     operator size_t() const noexcept { return id; }
+    const Polygon* parent_polygon() const noexcept { return parent; }
 };
 
 // Hash specialization that just uses the numeric ID of the node
@@ -58,18 +60,15 @@ using graph_iter = decltype(std::declval<Graph>().begin());
 
 // -- GRAPH CONSTRUCTION ------------------------------------------------------
 
-void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max);
-
-void add_layer(const HoledPolygon& w, Graph& g, fscalar l, fscalar o_max);
+void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max);
 
 std::optional<Point> shoot_ray(
-    const HoledPolygon& w,
     const Point& source,
     const Vector& direction,
     const AABBTree& tree);
 
 std::optional<Vector> has_edge(
-    const HoledPolygon& w,
+    const Polygon& w,
     const Segment& source,
     const Segment& target,
     fscalar theta_max,

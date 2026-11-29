@@ -17,6 +17,7 @@
 #include <CGAL/Vector_2.h>
 #include <CGAL/Polygon_2.h>
 #include <CGAL/Polygon_with_holes_2.h>
+#include <CGAL/Multipolygon_with_holes_2.h>
 #include <CGAL/General_polygon_set_2.h>
 #include <CGAL/AABB_tree.h>
 #include <CGAL/AABB_traits_2.h>

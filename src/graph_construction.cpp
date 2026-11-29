@@ -12,7 +12,7 @@
 #include <CGAL/convex_hull_2.h>
 #include <CGAL/Kernel/global_functions.h>
 #include <CGAL/enum.h>
-#include <CGAL/Boolean_set_operations_2.h>
+#include <CGAL/create_offset_polygons_from_polygon_with_holes_2.h>
 
 #include <boost/container/small_vector.hpp>
 #include <boost/multiprecision/mpfr.hpp>
@@ -30,8 +30,8 @@ size_t hash_value(const Node& node) {
 
 // -- GRAPH CONSTRUCTION ALGORITHM --------------------------------------------
 
-// Adds layers around the boundary of a single polygon
-void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
+// add_layer algorithm from Lewis's doctoral dissertation (Algorithm 3)
+void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
     static size_t node_id = 0;
 
     for (const auto& edge : w.edges()) {
@@ -39,9 +39,8 @@ void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
         Vector unit_vector = edge.to_vector() / length;
         if (length == l) {
             // Add segment *eit as a node of g
-            Node node{node_id++, edge};
-            g[node] =
-                std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
+            Node node{node_id++, edge, &w};
+            g[node] = std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
         } else if (length > l) {
             size_t ceiling = static_cast<size_t>(std::ceil((length - l) / o_max));
             fscalar o = (length - l) / ceiling;
@@ -57,7 +56,7 @@ void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
                 x2 = x1 + direction;
 
                 // Add segment x1x2 as a node of g
-                Node node{node_id++, Segment(x1, x2)};
+                Node node{node_id++, Segment(x1, x2), &w};
                 g[node] = std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
 
                 // x_1 <- x_1 translated o along *eit
@@ -67,19 +66,8 @@ void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
     }
 }
 
-// add_layer algorithm from Lewis's doctoral dissertation (Algorithm 3)
-// Well, add_layer_helper is the actual algorithm, but it's applied to every
-// boundary and hole of the polygon
-void add_layer(const HoledPolygon& w, Graph& g, fscalar l, fscalar o_max) {
-    add_layer_helper(w.outer_boundary(), g, l, o_max);
-    for (const auto& hole : w.holes()) {
-        add_layer_helper(hole, g, l, o_max);
-    }
-}
-
 // shoot_ray algorithm for checking safe actions
 std::optional<Point> shoot_ray(
-    const HoledPolygon& w,
     const Point& source,
     const Vector& direction,
     const AABBTree& tree) {
@@ -126,7 +114,7 @@ bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
 
 // has_edge algorithm from Lewis's doctoral dissertation (Algorithm 4)
 std::optional<Vector> has_edge(
-    const HoledPolygon& w,
+    const Polygon& w,
     const Segment& source,
     const Segment& target,
     fscalar theta_max,
@@ -153,12 +141,10 @@ std::optional<Vector> has_edge(
 
     // Compute p1 and p2 and check target membership
     std::optional<Point> p1 = shoot_ray(
-        w,
         source.source(),
         Vector{source.source(), target.target()},
         tree);
     std::optional<Point> p2 = shoot_ray(
-        w,
         source.target(),
         Vector{source.target(), target.source()},
         tree);
@@ -181,16 +167,10 @@ std::optional<Vector> has_edge(
     // Due to the raycast behavior, this just needs to check if the midpoint of the edge is contained in w
     Point p1_midpoint = CGAL::midpoint(source.source(), *p1);
     Point p2_midpoint = CGAL::midpoint(source.target(), *p2);
-    if (w.outer_boundary().has_on_unbounded_side(p1_midpoint)
-        || w.outer_boundary().has_on_unbounded_side(p2_midpoint)) {
+    if (w.has_on_unbounded_side(p1_midpoint)
+        || w.has_on_unbounded_side(p2_midpoint)) {
         std::cout << "Midpoint of raycasted segment is not contained in outer boundary, skipping" << '\n';
         return std::nullopt;
-    }
-    for (const auto& hole : w.holes()) {
-        if (hole.has_on_bounded_side(p1_midpoint) || hole.has_on_bounded_side(p2_midpoint)) {
-            std::cout << "Midpoint of raycasted segment is contained in a hole, skipping" << '\n';
-            return std::nullopt;
-        }
     }
 
     // Create a quadrilateral with source.source(), source.target(), p1, and p2
@@ -198,24 +178,13 @@ std::optional<Vector> has_edge(
     Polygon quadrilateral(quad_points.begin(), quad_points.end());
 
     // Check if any vertices of w are contained in the quadrilateral
-    for (const auto& vertex : w.outer_boundary().vertices()) {
+    for (const auto& vertex : w.vertices()) {
         if (is_point_in_polygon(quadrilateral, vertex)) {
             std::cout
                 << "Vertex " << vertex
                 << " of outer boundary is contained in quadrilateral, skipping"
                 << '\n';
             return std::nullopt;
-        }
-    }
-    for (const auto& hole : w.holes()) {
-        for (const auto& vertex : hole.vertices()) {
-            if (is_point_in_polygon(quadrilateral, vertex)) {
-                std::cout
-                    << "Vertex " << vertex
-                    << " of hole is contained in quadrilateral, skipping"
-                    << '\n';
-                return std::nullopt;
-            }
         }
     }
 
@@ -231,23 +200,23 @@ Graph construct_graph(
         fscalar theta_max,
         fscalar radius,
         Cache& cache) {
-    Graph graph;
 
+    Graph graph;
+    std::vector<std::shared_ptr<Polygon>> configuration_space = CGAL::create_interior_skeleton_and_offset_polygons_2(radius, w); 
     // Add the nodes
-    for (const auto& [l, o_max] : parameters) {
-        std::cout << "Adding layer with length " << l
-                  << " and offset " << o_max << '\n';
-        add_layer(w, graph, l, o_max);
+    for (const auto& polygon : configuration_space) {
+        for (const auto& [l, o_max] : parameters) {
+            std::cout << "Adding layer with length " << l
+                      << " and offset " << o_max << '\n';
+            add_layer(*polygon, graph, l, o_max);
+        }
     }
 
     // Add the edges
     // Construct an AABB tree for raycast queries
     std::vector<Segment> segments;
-    for (const auto& edge : w.outer_boundary().edges()) {
-        segments.push_back(edge);
-    }
-    for (const auto& hole : w.holes()) {
-        for (const auto& edge : hole.edges()) {
+    for (const auto& polygon : configuration_space) {
+        for (const auto& edge : polygon->edges()) {
             segments.push_back(edge);
         }
     }
@@ -257,8 +226,11 @@ Graph construct_graph(
     
     for (auto& [node, edges] : graph) {
         for (const auto& [other_node, _] : graph) {
+            if (node.parent_polygon() != other_node.parent_polygon()) {
+                continue;
+            }
             auto maybe_edge = has_edge(
-                w,
+                *node.parent_polygon(),
                 node.segment(),
                 other_node.segment(),
                 theta_max,
