@@ -7,8 +7,6 @@
 #include <CGAL/Graphics_scene_options.h>
 
 #include "cgal_types.hpp"
-#include "utilities.hpp"
-#include "coverage_segmentation.hpp"
 
 using Color = CGAL::IO::Color;
 using Scene = CGAL::Graphics_scene;
@@ -38,6 +36,8 @@ namespace detail {
         Color coverage_color);
 }
 
+// TODO: This is really messed up for holes.
+// Figure out how to get transparency/alpha values working
 template <typename R>
 void visualize(const HoledPolygon& wall_space, const R& sccs) {
     Scene scene;

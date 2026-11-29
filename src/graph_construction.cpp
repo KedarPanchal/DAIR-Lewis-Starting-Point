@@ -109,6 +109,9 @@ std::optional<Point> shoot_ray(
 }
 
 // has_edge algorithm from Lewis's doctoral dissertation (Algorithm 4)
+// TODO: Long, jutting edges form edges by having segments that travel outside the graph onto another edge.
+// These segments shouldn't be valid, but raw vertex checking doesn't catch them.
+// Need to check whether the raycasted segments are contained in the wall space
 std::optional<Vector> has_edge(
     const HoledPolygon& w,
     const Segment& source,
