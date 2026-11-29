@@ -48,7 +48,8 @@ boost::container::small_vector<Curve, 4> build_circular_stadium(
 
 void assign_normals(const EPoint& point, const EPolygon& polygon, std::optional<EVector>& n1, std::optional<EVector>& n2) {
     for (const auto& edge : polygon.edges()) {
-        if (!edge.has_on(point)) {
+        escalar membership_epsilon = EXACT_EPSILON_SQUARED * CGAL::max(escalar(1), edge.squared_length());
+        if (CGAL::squared_distance(point, edge) >= membership_epsilon) {
             continue;
         }
         if (!n1.has_value()) {
