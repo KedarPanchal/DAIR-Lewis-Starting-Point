@@ -13,6 +13,7 @@
 #include <CGAL/convex_hull_2.h>
 #include <CGAL/Kernel/global_functions.h>
 #include <CGAL/enum.h>
+#include <CGAL/Boolean_set_operations_2.h>
 
 #include <boost/container/small_vector.hpp>
 #include <boost/multiprecision/mpfr.hpp>
@@ -108,10 +109,23 @@ std::optional<Point> shoot_ray(
     return *ipoint;
 }
 
+bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
+    if (polygon.has_on_bounded_side(point)) {
+        return true;
+    }
+
+    if (polygon.has_on_boundary(point)) {
+        for (const auto& vertex : polygon.vertices()) {
+            if (point == vertex) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 // has_edge algorithm from Lewis's doctoral dissertation (Algorithm 4)
-// TODO: Long, jutting edges form edges by having segments that travel outside the graph onto another edge.
-// These segments shouldn't be valid, but raw vertex checking doesn't catch them.
-// Need to check whether the raycasted segments are contained in the wall space
 std::optional<Vector> has_edge(
     const HoledPolygon& w,
     const Segment& source,
@@ -120,9 +134,9 @@ std::optional<Vector> has_edge(
     const AABBTree& tree) {
     fscalar theta_max_radians = theta_max * boost::math::constants::pi<fscalar>() / 180;
     Vector d1 = Vector{source.source(), target.target()}.transform(
-        Transformation(CGAL::ROTATION, std::sin(theta_max_radians), std::cos(theta_max_radians)));
-    Vector d2 = Vector{source.target(), target.source()}.transform(
         Transformation(CGAL::ROTATION, std::sin(-theta_max_radians), std::cos(-theta_max_radians)));
+    Vector d2 = Vector{source.target(), target.source()}.transform(
+        Transformation(CGAL::ROTATION, std::sin(theta_max_radians), std::cos(theta_max_radians)));
 
     // Avoid division by zero, also, if this occurs, then the vector is
     // degenerate anyway
@@ -164,23 +178,39 @@ std::optional<Vector> has_edge(
         return std::nullopt;
     }
 
+    // Check if the edges are wholly contained in w
+    // Due to the raycast behavior, this just needs to check if the midpoint of the edge is contained in w
+    Point p1_midpoint = CGAL::midpoint(source.source(), *p1);
+    Point p2_midpoint = CGAL::midpoint(source.target(), *p2);
+    if (w.outer_boundary().has_on_unbounded_side(p1_midpoint)
+        || w.outer_boundary().has_on_unbounded_side(p2_midpoint)) {
+        std::cout << "Midpoint of raycasted segment is not contained in outer boundary, skipping" << '\n';
+        return std::nullopt;
+    }
+    for (const auto& hole : w.holes()) {
+        if (hole.has_on_bounded_side(p1_midpoint) || hole.has_on_bounded_side(p2_midpoint)) {
+            std::cout << "Midpoint of raycasted segment is contained in a hole, skipping" << '\n';
+            return std::nullopt;
+        }
+    }
+
     // Create a quadrilateral with source.source(), source.target(), p1, and p2
     boost::container::small_vector<Point, 4> quad_points{source.source(), source.target(), *p2, *p1};
     Polygon quadrilateral(quad_points.begin(), quad_points.end());
 
     // Check if any vertices of w are contained in the quadrilateral
     for (const auto& vertex : w.outer_boundary().vertices()) {
-        if (quadrilateral.has_on_bounded_side(vertex) || quadrilateral.has_on_boundary(vertex)) {
+        if (is_point_in_polygon(quadrilateral, vertex)) {
             std::cout
                 << "Vertex " << vertex
-                << " of outer boundary is contained in quadrilateral, "
-                << "skipping" << '\n';
+                << " of outer boundary is contained in quadrilateral, skipping"
+                << '\n';
             return std::nullopt;
         }
     }
     for (const auto& hole : w.holes()) {
         for (const auto& vertex : hole.vertices()) {
-            if (quadrilateral.has_on_bounded_side(vertex) || quadrilateral.has_on_boundary(vertex)) {
+            if (is_point_in_polygon(quadrilateral, vertex)) {
                 std::cout
                     << "Vertex " << vertex
                     << " of hole is contained in quadrilateral, skipping"
@@ -248,7 +278,7 @@ Graph construct_graph(
                 other_node.segment(),
                 radius
                 );
-            edges.emplace_back(other_node, maybe_edge.value(), coverage_id);
+            edges.emplace_back(other_node, *maybe_edge, coverage_id);
         }
     }
 
