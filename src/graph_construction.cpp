@@ -34,35 +34,31 @@ size_t hash_value(const Node& node) {
 void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
     static size_t node_id = 0;
 
-    for (auto eit = w.edges_begin(); eit != w.edges_end(); ++eit) {
-        fscalar length = CGAL::sqrt(eit->squared_length());
-        Vector unit_vector = eit->to_vector() / length;
+    for (const auto& edge : w.edges()) {
+        fscalar length = CGAL::sqrt(edge.squared_length());
+        Vector unit_vector = edge.to_vector() / length;
         if (length == l) {
             // Add segment *eit as a node of g
-            Node node{node_id++, *eit};
+            Node node{node_id++, edge};
             g[node] =
                 std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
         } else if (length > l) {
-            // Ceiling value since CGAL doesn't expose a ceil function for
-            // Kernel::FT
             size_t ceiling = static_cast<size_t>(std::ceil((length - l) / o_max));
             fscalar o = (length - l) / ceiling;
 
-            Point x1 = eit->source();
-            Point x2 = eit->source();
+            Point x1 = edge.source();
+            Point x2 = edge.source();
             Vector direction = unit_vector * l;
             Vector shift = unit_vector * o;
 
-            // Ceiling is the number of segments to add, so we need to add
-            // ceiling segments
+            // Ceiling is the number of segments to add
             for (size_t i = 0; i <= ceiling; ++i) {
                 // x_2 <- x_1 translated l along *eit
                 x2 = x1 + direction;
 
                 // Add segment x1x2 as a node of g
                 Node node{node_id++, Segment(x1, x2)};
-                g[node] =
-                    std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
+                g[node] = std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
 
                 // x_1 <- x_1 translated o along *eit
                 x1 += shift;
@@ -76,8 +72,8 @@ void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
 // boundary and hole of the polygon
 void add_layer(const HoledPolygon& w, Graph& g, fscalar l, fscalar o_max) {
     add_layer_helper(w.outer_boundary(), g, l, o_max);
-    for (auto hit = w.holes_begin(); hit != w.holes_end(); ++hit) {
-        add_layer_helper(*hit, g, l, o_max);
+    for (const auto& hole : w.holes()) {
+        add_layer_helper(hole, g, l, o_max);
     }
 }
 
@@ -89,18 +85,16 @@ std::optional<Point> shoot_ray(
     const AABBTree& tree) {
     // Find all intersections of the ray with the polygon boundary
     Ray ray(source, direction);
-    auto result =
-        tree.first_intersection(ray, [&](const auto& intersection) {
-            const Segment& boundary = *intersection;
-            const auto hit = CGAL::intersection(ray, boundary);
+    auto result = tree.first_intersection(ray, [&](const auto& intersection) {
+        const Segment& boundary = *intersection;
+        const auto hit = CGAL::intersection(ray, boundary);
+        if (!hit) {
+            return false;
+        }
 
-            if (!hit) {
-                return false;
-            }
-
-            const Point* ipoint = std::get_if<Point>(&(*hit));
-            return ipoint != nullptr && *ipoint == source;
-        });
+        const Point* ipoint = std::get_if<Point>(&(*hit));
+        return ipoint != nullptr && *ipoint == source;
+    });
 
     if (!result.has_value()) {
         return std::nullopt;
@@ -125,8 +119,7 @@ std::optional<Vector> has_edge(
     Vector d1 = Vector{source.source(), target.target()}.transform(
         Transformation(CGAL::ROTATION, std::sin(theta_max_radians), std::cos(theta_max_radians)));
     Vector d2 = Vector{source.target(), target.source()}.transform(
-        Transformation(
-            CGAL::ROTATION, std::sin(-theta_max_radians), std::cos(-theta_max_radians)));
+        Transformation(CGAL::ROTATION, std::sin(-theta_max_radians), std::cos(-theta_max_radians)));
 
     // Avoid division by zero, also, if this occurs, then the vector is
     // degenerate anyway
@@ -136,9 +129,8 @@ std::optional<Vector> has_edge(
         return std::nullopt;
     }
 
-    // A right turn is when the angle between two vectors is greater than pi
-    // radians
-    if (CGAL::orientation(d1, d2) == CGAL::RIGHT_TURN || CGAL::orientation(d1, d2) == CGAL::COLLINEAR) {
+    // A right turn is when the angle between two vectors is greater than pi radians
+    if (CGAL::orientation(d1, d2) == CGAL::RIGHT_TURN) {
         std::cout << "Angle between vectors is pi or larger, skipping" << '\n';
         return std::nullopt;
     }
@@ -175,7 +167,7 @@ std::optional<Vector> has_edge(
 
     // Check if any vertices of w are contained in the quadrilateral
     for (const auto& vertex : w.outer_boundary().vertices()) {
-        if (quadrilateral.has_on_bounded_side(vertex)) {
+        if (quadrilateral.has_on_bounded_side(vertex) || quadrilateral.has_on_boundary(vertex)) {
             std::cout
                 << "Vertex " << vertex
                 << " of outer boundary is contained in quadrilateral, "
@@ -185,7 +177,7 @@ std::optional<Vector> has_edge(
     }
     for (const auto& hole : w.holes()) {
         for (const auto& vertex : hole.vertices()) {
-            if (quadrilateral.has_on_bounded_side(vertex)) {
+            if (quadrilateral.has_on_bounded_side(vertex) || quadrilateral.has_on_boundary(vertex)) {
                 std::cout
                     << "Vertex " << vertex
                     << " of hole is contained in quadrilateral, skipping"
