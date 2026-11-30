@@ -21,20 +21,11 @@ using PolygonSetSceneOptions = CGAL::Graphics_scene_options<
     PolygonSet::Arrangement_2::Halfedge_const_handle,
     PolygonSet::Arrangement_2::Face_const_handle>;
 
-namespace detail {
-    Color random_color(size_t seed);
+Color random_color();
 
-    void visualize_holed_polygon(
-        const HoledPolygon& hole_polygon,
-        Scene& scene,
-        Color boundary_color,
-        Color hole_color);
+void visualize_holed_polygon(const HoledPolygon& hole_polygon, Scene& scene);
 
-    void visualize_polygon_set(
-        const PolygonSet& polygon_set,
-        Scene& scene,
-        Color coverage_color);
-}
+void visualize_polygon_set(const PolygonSet& polygon_set, Scene& scene, const Color& coverage_color);
 
 // TODO: This is really messed up for holes.
 // Figure out how to get transparency/alpha values working
@@ -42,18 +33,12 @@ template <typename R>
 void visualize(const HoledPolygon& wall_space, const R& sccs) {
     Scene scene;
     
-    for (const auto& [scc_graph, scc_coverage, scc_area] : sccs) {
-        Color coverage_color =
-            detail::random_color(convert<size_t>(scc_area));
-        detail::visualize_polygon_set(scc_coverage, scene, coverage_color);
+    for (const auto& [_1, scc_coverage, _2] : sccs) {
+        Color coverage_color = random_color();
+        visualize_polygon_set(scc_coverage, scene, coverage_color);
     }
 
-    detail::visualize_holed_polygon(
-        wall_space,
-        scene,
-        Color(255, 255, 255),
-        Color(0, 0, 0)
-    );
+    visualize_holed_polygon(wall_space, scene);
 
     CGAL::draw_graphics_scene(scene);
 }
