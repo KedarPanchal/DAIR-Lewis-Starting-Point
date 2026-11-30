@@ -6,6 +6,7 @@
 #include <vector>
 #include <utility>
 #include <type_traits>
+#include <memory>
 
 #include <CGAL/Exact_predicates_exact_constructions_kernel_with_sqrt.h>
 #include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
@@ -42,6 +43,8 @@ using Vector = CGAL::Vector_2<Kernel>;
 using Polygon = CGAL::Polygon_2<LinearTraits>;
 using HoledPolygon = CGAL::Polygon_with_holes_2<LinearTraits>;
 using Transformation = CGAL::Aff_transformation_2<Kernel>;
+
+using ConfigurationSpace = std::vector<std::shared_ptr<HoledPolygon>>;
 
 // Exact types
 using EPoint = CGAL::Point_2<EKernel>;

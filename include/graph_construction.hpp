@@ -19,11 +19,11 @@
 class Node {
     size_t id;
     Segment seg;
-    const Polygon* parent;
+    const HoledPolygon* parent;
 
 public:
     Node() = default;
-    Node(size_t id, const Segment& segment, const Polygon* parent) : id{id}, seg{segment}, parent{parent} {}
+    Node(size_t id, const Segment& segment, const HoledPolygon* parent) : id{id}, seg{segment}, parent{parent} {}
 
     size_t ID() const noexcept { return id; }
     const Segment& segment() const noexcept { return seg; }
@@ -37,7 +37,7 @@ public:
     }
 
     operator size_t() const noexcept { return id; }
-    const Polygon* parent_polygon() const noexcept { return parent; }
+    const HoledPolygon* parent_polygon() const noexcept { return parent; }
 };
 
 // Hash specialization that just uses the numeric ID of the node
@@ -53,34 +53,16 @@ namespace std {
 size_t hash_value(const Node& node);
 
 // Adjacency list representation of the graph
-using Graph = std::unordered_map<
-    Node,
-    std::vector<std::tuple<Node, Vector, sqlite3_int64>>>;
-using graph_iter = decltype(std::declval<Graph>().begin());
+using Graph = std::unordered_map<Node, std::vector<std::tuple<Node, Vector, sqlite3_int64>>>;
 
 // -- GRAPH CONSTRUCTION ------------------------------------------------------
 
-void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max);
+void add_layer(const HoledPolygon& w, Graph& g, fscalar l, fscalar o_max);
 
-std::optional<Point> shoot_ray(
-    const Point& source,
-    const Vector& direction,
-    const AABBTree& tree);
+std::optional<Point> shoot_ray(const Point& source, const Vector& direction, const AABBTree& tree);
 
-std::optional<Vector> has_edge(
-    const Polygon& w,
-    const Segment& source,
-    const Segment& target,
-    fscalar theta_max,
-    const AABBTree& tree
-    );
+std::optional<Vector> has_edge(const HoledPolygon& w, const Segment& source, const Segment& target, fscalar theta_max, const AABBTree& tree);
 
-Graph construct_graph(
-    const HoledPolygon& w,
-    const std::vector<std::pair<fscalar, fscalar>>& parameters,
-    fscalar theta_max,
-    fscalar radius,
-    Cache& cache
-    );
+Graph construct_graph(const HoledPolygon& w, const std::vector<std::pair<fscalar, fscalar>>& parameters, fscalar theta_max, fscalar radius, Cache& cache);
 
 #endif

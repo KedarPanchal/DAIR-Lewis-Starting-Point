@@ -31,7 +31,7 @@ size_t hash_value(const Node& node) {
 // -- GRAPH CONSTRUCTION ALGORITHM --------------------------------------------
 
 // add_layer algorithm from Lewis's doctoral dissertation (Algorithm 3)
-void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
+void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max, const HoledPolygon& space) {
     static size_t node_id = 0;
 
     for (const auto& edge : w.edges()) {
@@ -39,7 +39,7 @@ void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
         Vector unit_vector = edge.to_vector() / length;
         if (length == l) {
             // Add segment *eit as a node of g
-            Node node{node_id++, edge, &w};
+            Node node{node_id++, edge, &space};
             g[node] = std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
         } else if (length > l) {
             size_t ceiling = static_cast<size_t>(std::ceil((length - l) / o_max));
@@ -56,13 +56,20 @@ void add_layer(const Polygon& w, Graph& g, fscalar l, fscalar o_max) {
                 x2 = x1 + direction;
 
                 // Add segment x1x2 as a node of g
-                Node node{node_id++, Segment(x1, x2), &w};
+                Node node{node_id++, Segment(x1, x2), &space};
                 g[node] = std::vector<std::tuple<Node, Vector, sqlite3_int64>>{};
 
                 // x_1 <- x_1 translated o along *eit
                 x1 += shift;
             }
         }
+    }
+}
+
+void add_layer(const HoledPolygon& w, Graph& g, fscalar l, fscalar o_max) {
+    add_layer_helper(w.outer_boundary(), g, l, o_max, w);
+    for (const auto& hole : w.holes()) {
+        add_layer_helper(hole, g, l, o_max, w);
     }
 }
 
@@ -113,12 +120,7 @@ bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
 }
 
 // has_edge algorithm from Lewis's doctoral dissertation (Algorithm 4)
-std::optional<Vector> has_edge(
-    const Polygon& w,
-    const Segment& source,
-    const Segment& target,
-    fscalar theta_max,
-    const AABBTree& tree) {
+std::optional<Vector> has_edge(const HoledPolygon& w, const Segment& source, const Segment& target, fscalar theta_max, const AABBTree& tree) {
     fscalar theta_max_radians = theta_max * boost::math::constants::pi<fscalar>() / 180;
     Vector d1 = Vector{source.source(), target.target()}.transform(
         Transformation(CGAL::ROTATION, std::sin(-theta_max_radians), std::cos(-theta_max_radians)));
@@ -167,10 +169,18 @@ std::optional<Vector> has_edge(
     // Due to the raycast behavior, this just needs to check if the midpoint of the edge is contained in w
     Point p1_midpoint = CGAL::midpoint(source.source(), *p1);
     Point p2_midpoint = CGAL::midpoint(source.target(), *p2);
-    if (w.has_on_unbounded_side(p1_midpoint)
-        || w.has_on_unbounded_side(p2_midpoint)) {
+    if (w.outer_boundary().has_on_unbounded_side(p1_midpoint)
+        || w.outer_boundary().has_on_unbounded_side(p2_midpoint)) {
         std::cout << "Midpoint of raycasted segment is not contained in outer boundary, skipping" << '\n';
         return std::nullopt;
+    }
+    // Perform the same check for the holes, but this time if it's bounded
+    for (const auto& hole : w.holes()) {
+        if (hole.has_on_bounded_side(p1_midpoint)
+            || hole.has_on_bounded_side(p2_midpoint)) {
+            std::cout << "Midpoint of raycasted segment is contained in a hole, skipping" << '\n';
+            return std::nullopt;
+        }
     }
 
     // Create a quadrilateral with source.source(), source.target(), p1, and p2
@@ -178,13 +188,24 @@ std::optional<Vector> has_edge(
     Polygon quadrilateral(quad_points.begin(), quad_points.end());
 
     // Check if any vertices of w are contained in the quadrilateral
-    for (const auto& vertex : w.vertices()) {
+    for (const auto& vertex : w.outer_boundary().vertices()) {
         if (is_point_in_polygon(quadrilateral, vertex)) {
             std::cout
                 << "Vertex " << vertex
                 << " of outer boundary is contained in quadrilateral, skipping"
                 << '\n';
             return std::nullopt;
+        }
+    }
+    for (const auto& hole : w.holes()) {
+        for (const auto& vertex : hole.vertices()) {
+            if (is_point_in_polygon(quadrilateral, vertex)) {
+                std::cout
+                    << "Vertex " << vertex
+                    << " of hole is contained in quadrilateral, skipping"
+                    << '\n';
+                return std::nullopt;
+            }
         }
     }
 
@@ -202,7 +223,7 @@ Graph construct_graph(
         Cache& cache) {
 
     Graph graph;
-    std::vector<std::shared_ptr<Polygon>> configuration_space = CGAL::create_interior_skeleton_and_offset_polygons_2(radius, w); 
+    ConfigurationSpace configuration_space = CGAL::create_interior_skeleton_and_offset_polygons_with_holes_2(radius, w); 
     // Add the nodes
     for (const auto& polygon : configuration_space) {
         for (const auto& [l, o_max] : parameters) {
@@ -216,8 +237,13 @@ Graph construct_graph(
     // Construct an AABB tree for raycast queries
     std::vector<Segment> segments;
     for (const auto& polygon : configuration_space) {
-        for (const auto& edge : polygon->edges()) {
+        for (const auto& edge : polygon->outer_boundary().edges()) {
             segments.push_back(edge);
+        }
+        for (const auto& hole : polygon->holes()) {
+            for (const auto& edge : hole.edges()) {
+                segments.push_back(edge);
+            }
         }
     }
 
