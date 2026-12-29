@@ -110,7 +110,7 @@ bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
 
     if (polygon.has_on_boundary(point)) {
         for (const auto& vertex : polygon.vertices()) {
-            if (point == vertex) {
+            if (CGAL::squared_distance(vertex, point) <= EPSILON_SQUARED) {
                 return false;
             }
         }
