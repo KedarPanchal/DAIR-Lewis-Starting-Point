@@ -131,4 +131,6 @@ valid, the tool outputs nothing and returns a zero exit code.
 
 This step should ONLY be performed if the `validate_parameters` tool outputs an 
 error. Revise the `.dat` file to correct the error and repeat steps 5a through 
-5c until the file is valid.
+5c until the file is valid. The output of the `validate_parameters` tool indicates
+what revisions need to be made to the `.dat` file. If the tool outputs nothing and
+exits with a zero exit code, the file is valid and no revisions are necessary.
