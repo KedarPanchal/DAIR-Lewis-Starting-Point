@@ -99,21 +99,18 @@ layers could be named `polygon_no_holes_10_layers.dat`.
 The `validate_parameters` tool can be used to validate the generated `.dat` 
 file.
 
-### Step 5a: Build the Makefiles
+### Step 5a: Ensure uv Installation
 
-The Makefiles used to build the `validate_parameters` tool can be built with 
-the following command:
+The `validate_parameters` tool is a part of the `uv` package. Ensure that
+`uv` is installed on your system. If it is not, stop here and ask the user to install it.
 
-```sh
-cmake -S . -B build
-```
+### Step 5b: Install Dependencies
 
-### Step 5b: Compile the Tool
-
-The `validate_parameters` tool can be compiled with the following command:
+The `validate_parameters` tool has a dependencies that must be installed before it can be used.
+These can be installed by running the following command from the root of the repository:
 
 ```sh
-cmake --build build --target validate_parameters
+uv sync --directory tools
 ```
 
 ### Step 5c: Run the Tool
@@ -122,7 +119,7 @@ The tool can be ran by routing the contents of the `.dat` file to its standard
 input with the following command:
 
 ```sh
-./build/validate_parameters < <input_file>
+uv run --directory tools validate_parameters <input_file>
 ```
 
 Where `<input_file>` is the path to the `.dat` file to be validated. The tool
