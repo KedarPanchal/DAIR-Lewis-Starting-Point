@@ -94,7 +94,7 @@ std::optional<Point> shoot_ray(
         }
 
         const Point* ipoint = std::get_if<Point>(&(*hit));
-        return ipoint != nullptr && *ipoint == source;
+        return ipoint != nullptr && CGAL::squared_distance(source, *ipoint) <= EPSILON_SQUARED;
     });
 
     if (!result.has_value()) {
