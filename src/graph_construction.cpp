@@ -110,7 +110,7 @@ bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
 
     if (polygon.has_on_boundary(point)) {
         for (const auto& vertex : polygon.vertices()) {
-            if (CGAL::squared_distance(vertex, point) <= EPSILON_SQUARED) {
+            if (CGAL::squared_distance(vertex, point) < EPSILON_SQUARED) {
                 return false;
             }
         }
@@ -129,8 +129,8 @@ std::optional<Vector> has_edge(const HoledPolygon& w, const Segment& source, con
 
     // Avoid division by zero, also, if this occurs, then the vector is
     // degenerate anyway
-    const fscalar epsilon = 1e-9 * std::max(1.0, std::max(d1.squared_length(), d2.squared_length()));
-    if (d1.squared_length() < epsilon || d2.squared_length() < epsilon) {
+    const fscalar length_epsilon = EPSILON * std::max({1.0, d1.squared_length(), d2.squared_length()});
+    if (d1.squared_length() <= length_epsilon || d2.squared_length() <= length_epsilon) {
         std::cout << "Degenerate transition vector, skipping" << '\n';
         return std::nullopt;
     }
