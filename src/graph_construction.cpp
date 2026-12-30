@@ -31,7 +31,13 @@ size_t hash_value(const Node& node) {
 // -- GRAPH CONSTRUCTION ALGORITHM --------------------------------------------
 
 // add_layer algorithm from Lewis's doctoral dissertation (Algorithm 3)
-void add_layer_helper(const Polygon& w, Graph& g, fscalar l, fscalar o_max, const HoledPolygon& space) {
+void add_layer_helper(
+        const Polygon& w, 
+        Graph& g, 
+        fscalar l, 
+        fscalar o_max, 
+        const HoledPolygon& space
+        ) {
     static size_t node_id = 0;
 
     for (const auto& edge : w.edges()) {
@@ -104,32 +110,113 @@ std::optional<Point> shoot_ray(
 }
 
 bool is_point_in_polygon(const Polygon& polygon, const Point& point) {
-    if (polygon.has_on_bounded_side(point)) {
-        return true;
+    if (polygon.has_on_bounded_side(point)) return true;
+    
+    // Boundary check
+    for (const auto& edge : polygon.edges()) {
+        fscalar edge_epsilon = EPSILON_SQUARED * std::max(1.0, edge.squared_length());
+        // Ensure the point isn't exactly a vertex of the polygon
+        if (CGAL::squared_distance(edge, point) < edge_epsilon) {
+            return CGAL::squared_distance(edge.source(), point) > EPSILON_SQUARED
+                && CGAL::squared_distance(edge.target(), point) > EPSILON_SQUARED;
+        }
     }
 
-    if (polygon.has_on_boundary(point)) {
-        for (const auto& vertex : polygon.vertices()) {
-            if (CGAL::squared_distance(vertex, point) < EPSILON_SQUARED) {
-                return false;
-            }
-        }
-        return true;
-    }
     return false;
 }
 
+std::optional<std::pair<Point, Point>> projection_membership(
+        const Segment& source, 
+        const Segment& target, 
+        const AABBTree& tree, 
+        const HoledPolygon& w
+        ) {
+    std::optional<Point> p1 = shoot_ray(
+        source.source(),
+        Vector{source.source(), target.target()},
+        tree);
+    std::optional<Point> p2 = shoot_ray(
+        source.target(),
+        Vector{source.target(), target.source()},
+        tree);
+    fscalar membership_epsilon = EPSILON_SQUARED * std::max(1.0, target.squared_length());
+    if (
+            !p1.has_value()
+            || !p2.has_value()
+            || CGAL::squared_distance(target, *p1) >= membership_epsilon
+            || CGAL::squared_distance(target, *p2) >= membership_epsilon
+            ) {
+        std::cout 
+            << "Raycast failed, skipping" 
+            << '\n';
+        std::cout 
+            << "p1 exists: " 
+            << (p1.has_value() ? "true" : "false") 
+            << '\n';
+        std::cout 
+            << "p2 exists: " 
+            << (p2.has_value() ? "true" : "false") 
+            << '\n';
+        std::cout 
+            << "p1 on target: "
+            << (p1.has_value() && target.has_on(*p1) ? "true" : "false") 
+            << '\n';
+        std::cout 
+            << "p2 on target: "
+            << (p2.has_value() && target.has_on(*p2) ? "true" : "false") 
+            << '\n';
+        return std::nullopt;
+    }
+
+    // Check if the edges are wholly contained in w
+    Point p1_midpoint = CGAL::midpoint(source.source(), *p1);
+    Point p2_midpoint = CGAL::midpoint(source.target(), *p2);
+    if (
+            w.outer_boundary().has_on_unbounded_side(p1_midpoint)
+            || w.outer_boundary().has_on_unbounded_side(p2_midpoint)
+            ) {
+        std::cout << "Midpoint of raycast is not in outer boundary, skipping" << '\n';
+        return std::nullopt;
+    }
+
+    for (const auto& hole : w.holes()) {
+        if (
+                hole.has_on_bounded_side(p1_midpoint)
+                || hole.has_on_bounded_side(p2_midpoint)
+                ) {
+            std::cout << "Midpoint of raycast is in a hole, skipping" << '\n';
+            return std::nullopt;
+        }
+    }
+
+    return std::make_pair(*p1, *p2);
+}
+
 // has_edge algorithm from Lewis's doctoral dissertation (Algorithm 4)
-std::optional<Vector> has_edge(const HoledPolygon& w, const Segment& source, const Segment& target, fscalar theta_max, const AABBTree& tree) {
+std::optional<Vector> has_edge(
+        const HoledPolygon& w, 
+        const Segment& source, 
+        const Segment& target, 
+        fscalar theta_max, 
+        const AABBTree& tree
+        ) {
     fscalar theta_max_radians = theta_max * boost::math::constants::pi<fscalar>() / 180;
-    Vector d1 = Vector{source.source(), target.target()}.transform(
-        Transformation(CGAL::ROTATION, std::sin(-theta_max_radians), std::cos(-theta_max_radians)));
-    Vector d2 = Vector{source.target(), target.source()}.transform(
-        Transformation(CGAL::ROTATION, std::sin(theta_max_radians), std::cos(theta_max_radians)));
+    Transformation right_turn(
+            CGAL::ROTATION, 
+            std::sin(-theta_max_radians), 
+            std::cos(-theta_max_radians)
+            );
+    Transformation left_turn(
+            CGAL::ROTATION, 
+            std::sin(theta_max_radians), 
+            std::cos(theta_max_radians)
+            );
+    Vector d1 = Vector{source.source(), target.target()}.transform(right_turn);
+    Vector d2 = Vector{source.target(), target.source()}.transform(left_turn);
 
     // Avoid division by zero, also, if this occurs, then the vector is
     // degenerate anyway
-    const fscalar length_epsilon = EPSILON * std::max({1.0, d1.squared_length(), d2.squared_length()});
+    const fscalar length_epsilon = EPSILON_SQUARED * std::max({1.0, d1.squared_length(), d2.squared_length()});
     if (d1.squared_length() <= length_epsilon || d2.squared_length() <= length_epsilon) {
         std::cout << "Degenerate transition vector, skipping" << '\n';
         return std::nullopt;
@@ -142,49 +229,12 @@ std::optional<Vector> has_edge(const HoledPolygon& w, const Segment& source, con
     }
 
     // Compute p1 and p2 and check target membership
-    std::optional<Point> p1 = shoot_ray(
-        source.source(),
-        Vector{source.source(), target.target()},
-        tree);
-    std::optional<Point> p2 = shoot_ray(
-        source.target(),
-        Vector{source.target(), target.source()},
-        tree);
-    fscalar membership_epsilon = EPSILON_SQUARED * std::max(1.0, target.squared_length());
-    if (!p1.has_value()
-        || !p2.has_value()
-        || CGAL::squared_distance(target, *p1) >= membership_epsilon
-        || CGAL::squared_distance(target, *p2) >= membership_epsilon) {
-        std::cout << "Raycast failed, skipping" << '\n';
-        std::cout << "p1 exists: " << p1.has_value() << '\n';
-        std::cout << "p2 exists: " << p2.has_value() << '\n';
-        std::cout << "p1 on target: "
-            << (p1.has_value() ? target.has_on(*p1) : false) << '\n';
-        std::cout << "p2 on target: "
-            << (p2.has_value() ? target.has_on(*p2) : false) << '\n';
-        return std::nullopt;
-    }
-
-    // Check if the edges are wholly contained in w
-    // Due to the raycast behavior, this just needs to check if the midpoint of the edge is contained in w
-    Point p1_midpoint = CGAL::midpoint(source.source(), *p1);
-    Point p2_midpoint = CGAL::midpoint(source.target(), *p2);
-    if (w.outer_boundary().has_on_unbounded_side(p1_midpoint)
-        || w.outer_boundary().has_on_unbounded_side(p2_midpoint)) {
-        std::cout << "Midpoint of raycasted segment is not contained in outer boundary, skipping" << '\n';
-        return std::nullopt;
-    }
-    // Perform the same check for the holes, but this time if it's bounded
-    for (const auto& hole : w.holes()) {
-        if (hole.has_on_bounded_side(p1_midpoint)
-            || hole.has_on_bounded_side(p2_midpoint)) {
-            std::cout << "Midpoint of raycasted segment is contained in a hole, skipping" << '\n';
-            return std::nullopt;
-        }
-    }
+    auto maybe_projection = projection_membership(source, target, tree, w);
+    if (!maybe_projection.has_value()) return std::nullopt;
+    auto [p1, p2] = *maybe_projection;
 
     // Create a quadrilateral with source.source(), source.target(), p1, and p2
-    boost::container::small_vector<Point, 4> quad_points{source.source(), source.target(), *p2, *p1};
+    boost::container::small_vector<Point, 4> quad_points{source.source(), source.target(), p2, p1};
     Polygon quadrilateral(quad_points.begin(), quad_points.end());
 
     // Check if any vertices of w are contained in the quadrilateral
